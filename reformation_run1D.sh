@@ -6,8 +6,8 @@ set -e  # Exit immediately if a command exits with a non-zero status
 
 NUM_NODES=16 # Default value for chablis
 DIMENSIONS=1
-RQM=200
-PPC=64
+RQM=25
+PPC=32
 PARTICLEINTERPOLATION='quadratic'
 #dx=0.1
 
@@ -45,7 +45,7 @@ INPUTFILENAME=B_${B_perp}_ufl_${ufl}_vi_${v_i}_ve_${v_e}.1d
 
 # Use math to derive some variables from given inputs
 ion_gyrotime=$(echo "$RQM/$B_perp" | bc) # ion gyroperiod in OSIRIS units
-tmax=$(echo "scale=0 ; $ion_gyrotime * 14" | bc) # simulate 14 ion gyroperiods in order to get reformation
+tmax=$(echo "scale=0 ; $ion_gyrotime * 20" | bc) # simulate 14 ion gyroperiods in order to get reformation
 xmax=$(echo "3/2*$tmax*$ufl" | bc) # multiply by 3/2 (shock speed is 3/2 the flow speed) and then 2 so that boundary effects are negligible
 dx=$v_e # resolve the electron debye length
 dt=$(echo "scale=4; $dx*99/100" | bc) # maximize time step
@@ -63,6 +63,7 @@ simulation
 {
   ! cuda algorithm breaks cathode, commented out for now
   ! algorithm = "cuda", 
+  algorithm = "tiles",
 }
 
 !--------the node configuration for this simulation--------
@@ -70,6 +71,13 @@ node_conf
 {
  node_number = $NUM_NODES,
  n_threads = $((32/$NUM_NODES)),
+ tile_number = $(for i in {0..20}; do
+  power=$((2**i))
+  limit=$(echo "scale=0 ; ($xmax - $xmin) / $dx / 1024" | bc)
+  if [ $power -ge $limit ]; then
+    echo $power
+    break
+  fi done),
 }
 
 !----------spatial grid----------
@@ -83,7 +91,10 @@ time_step
 {
   !dx    = $dx,
   dt     = $dt,
-  ndump  = $ndump, 
+  ndump  = $ndump,
+  load_balance = .true.,
+  lb_type = "dynamic",
+  n_dynamic = 4000, 
 }
 
 !----------spatial limits of the simulations----------
@@ -166,7 +177,6 @@ udist
 {
   uth(1:3) = $v_e, $v_e, $v_e,
   ufl(1:3) = -$ufl, 0.00, 0.00,
-  
 }
 
 

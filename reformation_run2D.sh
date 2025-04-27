@@ -7,7 +7,7 @@ set -e  # Exit immediately if a command exits with a non-zero status
 NUM_NODES=16 # Default value for chablis
 DIMENSIONS=2
 RQM=25
-PPC=100
+PPC=4
 PARTICLEINTERPOLATION='quadratic'
 dx=0.1
 
@@ -21,14 +21,16 @@ print_usage() {
   printf "  -e thermal velocity of upstream electrons in units of c\n"
   printf "  -b strength of upstream field in units of e (c/w_p) / (m_e*c^2) \n"
   printf "  -v flow velocity of upstream plasma in units of c\n"
+  printf "  -m ion mass ratio (default: 25)\n"
 }
 
-while getopts 'i:e:b:v:' flag; do
+while getopts 'i:e:b:v:m:' flag; do
     case "${flag}" in
         i) v_i="${OPTARG}" ;;
         e) v_e="${OPTARG}" ;;
         b) B_perp="${OPTARG}" ;;
         v) ufl="${OPTARG}" ;;
+        m) RQM="${OPTARG}" ;;
         *) print_usage
              exit 1 ;;
     esac
@@ -41,13 +43,15 @@ if [ -z "${v_i}" ] || [ -z "${v_e}" ] || [ -z "${B_perp}" ] || [ -z "${ufl}" ]; 
     exit 1
 fi
 
-INPUTFILENAME=B_${B_perp}_ufl_${ufl}_vi_${v_i}_ve_${v_e}.1d
+INPUTFILENAME=B_${B_perp}_ufl_${ufl}_vi_${v_i}_ve_${v_e}.${DIMENSIONS}d
 
 # Use math to derive some variables from given inputs
 ion_gyrotime=$(echo "$RQM/$B_perp" | bc)
 tmax=$(echo "scale=0 ; $ion_gyrotime * 10" | bc)
 xmax=$(echo "14*$ion_gyrotime*$ufl" | bc)
-dt=$(echo "scale=4; $dx*98/100" | bc)
+ymax=$(($RQM*6)) # get 6 ion intertial lengths in y direction
+# dx=$v_e # resolve the electron debye length
+dt=$(echo "scale=4; $dx*99/100 / sqrt($DIMENSIONS)" | bc)
 ndump=$(echo "scale=0; $tmax / (200 * $dt)" | bc)
 
 echo "xmax = ${xmax}"
@@ -62,21 +66,29 @@ cat > $PATHTOPROJECT/$INPUTFILENAME <<EOF
 simulation 
 {
   ! cuda algorithm breaks cathode
-  ! algorithm = "cuda", 
+  ! algorithm = "cuda",
+  algorithm = "tiles", 
 }
 
 !--------the node configuration for this simulation--------
 node_conf 
 {
- node_number = $NUM_NODES,
- if_periodic = .false.,
+ node_number(1:2) = $((NUM_NODES/4)), $((NUM_NODES/4)),
+ if_periodic(1:2) = .false., .true.,
  n_threads = $((32/$NUM_NODES)),
+ tile_number = $(for i in {0..20}; do
+  power=$((2**i))
+  limit=$(echo "scale=0 ; sqrt(($xmax) / $dx / 1024)" | bc)
+  if [ $power -ge $limit ]; then
+    echo "$power, $power"
+    break
+  fi done),
 }
 
 !----------spatial grid----------
 grid
 {
-  nx_p = $(echo "scale=0 ; $xmax / $dx" | bc),
+  nx_p(1:2) = $(echo "scale=0 ; $xmax / $dx" | bc), $(echo "scale=0 ; $ymax / $dx" | bc),
   coordinates = "cartesian",
 }
 
@@ -90,8 +102,8 @@ time_step
 !----------spatial limits of the simulations----------
 space 
 {
-  xmin =  0.0,
-  xmax =  ${xmax},
+  xmin(1:2) =  0.0, 0.0,
+  xmax(1:2) =  ${xmax}, ${ymax},
 }
 
 !----------time limits ----------
@@ -141,7 +153,7 @@ cathode
  wall = 2, ! wall to inject particles from
  
  ! time profile information
- t_start = -$(echo "$xmax / $ufl - 5" | bc),
+ t_start = -$(echo "$xmax / $ufl" | bc),
  t_rise = 3.0, 
  t_flat = 1.0d9, 
  t_fall = 3.0,
@@ -156,11 +168,7 @@ species
   name = "electrons",
   num_par_max = 6000000,
   rqm=-1.0,
-  num_par_x = $PPC,
-  free_stream = .false.,
-  !q_real = -1.0,
-  !if_collide = .true.,
-  !if_like_collide = .true.,
+  num_par_x(1:2) = $(echo "sqrt($PPC)" | bc), $(echo "sqrt($PPC)" | bc),
 }
 
 
@@ -178,8 +186,9 @@ udist
 
 spe_bound
 {
-  type(1:2,1) =   "reflecting", "open",
-  !uth_bnd(1:3,2,1) = $v_e, $v_e, $v_e,
+  type(1:2,1) = "reflecting", "thermal",
+  uth_bnd(1:3,2,1) = $v_e, $v_e, $v_e,
+  ufl_bnd(1:3,2,1) = -$ufl, 0, 0,
 }
 
 diag_species
@@ -218,7 +227,7 @@ cathode
  wall = 2, ! wall to inject particles from
  
  ! time profile information
- t_start = -$(echo "$xmax / $ufl - 5" | bc),
+ t_start = -$(echo "$xmax / $ufl" | bc),
  t_rise = 3.0,
  t_flat = 1.0d9,
  t_fall = 3.0,
@@ -233,7 +242,7 @@ species
   name = "ions",
   num_par_max = 6000000,
   rqm=$RQM,
-  num_par_x = $PPC,
+  num_par_x(1:2) = $(echo "sqrt($PPC)" | bc), $(echo "sqrt($PPC)" | bc),
 }
 
 
@@ -249,8 +258,9 @@ udist
 
 spe_bound
 {
-  type(1:2,1) =   "reflecting", "open",
-  !uth_bnd(1:3,2,1) = $v_i, $v_i, $v_i,
+  type(1:2,1) =   "reflecting", "thermal",
+  uth_bnd(1:3,2,1) = $v_i, $v_i, $v_i,
+  ufl_bnd(1:3,2,1) = -$ufl, 0, 0,
 }
 
 
