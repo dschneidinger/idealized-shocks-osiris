@@ -6,12 +6,12 @@ set -e  # Exit immediately if a command exits with a non-zero status
 
 NUM_NODES=16 # Default value for chablis
 DIMENSIONS=2
-RQM=25
+RQM=625
 PPC=4
 PARTICLEINTERPOLATION='quadratic'
-dx=0.1
+# dx=0.4
 
-interactive='true'
+interactive='false'
 OSIRISPATH="/home/${USER}/osiris"
 PATHTOPROJECT="/home/${USER}/shock_reformation"
 
@@ -47,12 +47,12 @@ INPUTFILENAME=B_${B_perp}_ufl_${ufl}_vi_${v_i}_ve_${v_e}.${DIMENSIONS}d
 
 # Use math to derive some variables from given inputs
 ion_gyrotime=$(echo "$RQM/$B_perp" | bc)
-tmax=$(echo "scale=0 ; $ion_gyrotime * 10" | bc)
-xmax=$(echo "14*$ion_gyrotime*$ufl" | bc)
-ymax=$(($RQM*6)) # get 6 ion intertial lengths in y direction
-# dx=$v_e # resolve the electron debye length
-dt=$(echo "scale=4; $dx*99/100 / sqrt($DIMENSIONS)" | bc)
-ndump=$(echo "scale=0; $tmax / (200 * $dt)" | bc)
+tmax=$(echo "scale=0 ; $ion_gyrotime * 20" | bc)
+xmax=$(echo "$tmax*$ufl" | bc)
+ymax=$(echo "sqrt($RQM)*6 "| bc) # get 6 ion intertial lengths in y direction
+dx=$(echo "scale=5; $v_e / .14" | bc) # resolve the electron debye length
+dt=$(echo "scale=4; $dx*98/100 / sqrt($DIMENSIONS)" | bc)
+ndump=$(echo "scale=0; $tmax / (400 * $dt)" | bc)
 
 echo "xmax = ${xmax}"
 echo "ion_gyrotime = ${ion_gyrotime}"
@@ -67,7 +67,7 @@ simulation
 {
   ! cuda algorithm breaks cathode
   ! algorithm = "cuda",
-  algorithm = "tiles", 
+  ! algorithm = "tiles", 
 }
 
 !--------the node configuration for this simulation--------
@@ -76,7 +76,7 @@ node_conf
  node_number(1:2) = $((NUM_NODES/4)), $((NUM_NODES/4)),
  if_periodic(1:2) = .false., .true.,
  n_threads = $((32/$NUM_NODES)),
- tile_number = $(for i in {0..20}; do
+ !tile_number = $(for i in {0..20}; do
   power=$((2**i))
   limit=$(echo "scale=0 ; sqrt(($xmax) / $dx / 1024)" | bc)
   if [ $power -ge $limit ]; then
@@ -188,7 +188,7 @@ spe_bound
 {
   type(1:2,1) = "reflecting", "thermal",
   uth_bnd(1:3,2,1) = $v_e, $v_e, $v_e,
-  ufl_bnd(1:3,2,1) = -$ufl, 0, 0,
+  !ufl_bnd(1:3,2,1) = -$ufl, 0, 0,
 }
 
 diag_species
@@ -200,12 +200,12 @@ diag_species
  ndump_fac_pha = 1, 
  ndump_fac_raw = 0,
 
- ps_xmin(1:1) =  0,
- ps_xmax(1:1) =  1875,
- ps_nx(1:1)   =  1024,
- ps_pmin(1:3) = -.5, -.5, -.5,
- ps_pmax(1:3) = .5,  .5,  .5,
- ps_np(1:3)   = 1024,  1024,  1024,
+ ps_xmin(1:2) =  ${xmin}, ${xmax}
+ ps_xmax(1:2) =  ${xmax}, ${ymax}
+ ps_nx(1:2)   =  2048, 2048,
+ ps_pmin(1:3) = $(echo "scale=4 ; -$ufl-$v_e" | bc), $(echo "scale=4 ; -$ufl-$v_e" | bc), $(echo "scale=4 ; -$v_e" | bc),
+ ps_np(1:3)   = 2048,  1024,  256,
+ ps_pmax(1:3) = $(echo "scale=4 ; $ufl+$v_e" | bc), $(echo "scale=4 ; $ufl+$v_e" | bc), $(echo "scale=4 ; $v_e" | bc),
  if_ps_p_auto(1:3) = .false., .false., .false., 
 
  ps_gammamin = 1.0, 
@@ -213,7 +213,7 @@ diag_species
  ps_ngamma = 1024,
  if_ps_gamma_auto = .true.,
 
- !phasespaces = "p1x1", "p2x1",
+ phasespaces = "p1x1", "p2x1", "p2x2", "p1x2",
 
  raw_gamma_limit = 0.0,
  raw_fraction = 1.0,
@@ -260,7 +260,7 @@ spe_bound
 {
   type(1:2,1) =   "reflecting", "thermal",
   uth_bnd(1:3,2,1) = $v_i, $v_i, $v_i,
-  ufl_bnd(1:3,2,1) = -$ufl, 0, 0,
+  !ufl_bnd(1:3,2,1) = -$ufl, 0, 0,
 }
 
 
@@ -276,20 +276,19 @@ diag_species
  ndump_fac_pha = 1, 
  ndump_fac_raw = 0,
 
- ps_xmin(1:1) =  0,
- ps_xmax(1:1) =  1875,
- ps_nx(1:1)   =  1024,
- ps_pmin(1:3) = -.5, -.5, -.5,
- ps_pmax(1:3) = .5,  .5,  .5,
- ps_np(1:3)   = 1024,  1024,  256,
+ ps_xmin(1:2) =  ${xmin}, ${xmax}
+ ps_xmax(1:2) =  ${xmax}, ${ymax}
+ ps_nx(1:2)   =  2048, 2048,
+ ps_pmin(1:3) = $(echo "scale=4 ; -$ufl-$v_i" | bc), $(echo "scale=4 ; -$ufl-$v_i" | bc), $(echo "scale=4 ; -$v_i" | bc),
+ ps_np(1:3)   = 2048,  1024,  256,
+ ps_pmax(1:3) = $(echo "scale=4 ; $ufl+$v_i" | bc), $(echo "scale=4 ; $ufl+$v_i" | bc), $(echo "scale=4 ; $v_i" | bc),
  if_ps_p_auto(1:3) = .false., .false., .false., 
-
  ps_gammamin = 1.0, 
  ps_gammamax = 1.001,
  ps_ngamma = 1024,
  if_ps_gamma_auto = .true.,
 
- !phasespaces = "p1x1", "p2x1",
+ phasespaces = "p1x1", "p2x1", "p2x2", "p1x2",
 
  raw_gamma_limit = 0.0,
  raw_fraction = 1.0,

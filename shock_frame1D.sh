@@ -11,9 +11,9 @@ PPC=32
 PARTICLEINTERPOLATION='quadratic'
 Ti_over_Te=1.0
 heat_capacity=1.66666667
-dx=0.1
+# dx=0.1
 
-interactive='true'
+interactive='false'
 OSIRISPATH="/home/${USER}/osiris"
 PATHTOPROJECT="/home/${USER}/shock_reformation"
 
@@ -47,6 +47,7 @@ fi
 
 INPUTFILENAME="SF_B_${B_perp}_ufl_${ufl}_vi_${v_i}_ve_${v_e}.1d"
 PRECISION=12
+
 # Use math to derive some variables from given inputs
 v_A=$(echo "scale=${PRECISION} ; $B_perp / sqrt($RQM)" | bc) # Alfvén speed in OSIRIS units
 M_A=$(echo "scale=${PRECISION} ; $ufl / $B_perp * sqrt($RQM)" | bc) # Alfvén Mach number
@@ -78,7 +79,7 @@ ion_gyrotime=$(echo "$RQM/$B_perp" | bc) # ion gyroperiod in OSIRIS units
 tmax=$(echo "scale=0 ; $ion_gyrotime * 20" | bc) # simulate 14 ion gyroperiods in order to get reformation
 xmax=$(echo "scale=0 ; -4 * $ion_gyrotime * $ufl" | bc)
 xmin=$(echo "scale=0 ; 6 * $ion_gyrotime * $v_d" | bc)
-dx=$v_e # resolve the electron debye length
+dx=$(echo "scale=5 ; $v_e / 0.14" | bc) # some paper says this is the resolution I need
 dt=$(echo "scale=6; $dx*99/100" | bc) # maximize time step
 ndump=$(echo "scale=0; $tmax / (200 * $dt)" | bc) # full simulation should have 200 dumps
 transition_width=1
@@ -95,7 +96,7 @@ cat > $PATHTOPROJECT/$INPUTFILENAME <<EOF
 simulation 
 {
   ! cuda algorithm breaks cathode, commented out for now
-  algorithm = "tiles",
+  !algorithm = "tiles",
   ! M_A = $M_A,
   ! beta_i = $beta_i
   ! beta_e = $beta_e,
@@ -112,7 +113,7 @@ node_conf
 {
  node_number = $NUM_NODES,
  n_threads = $((32/$NUM_NODES)),
- tile_number = $(for i in {0..20}; do
+ !tile_number = $(for i in {0..20}; do
   power=$((2**i))
   limit=$(echo "scale=0 ; ($xmax - $xmin) / $dx / 1024" | bc)
   if [ $power -ge $limit ]; then
@@ -125,9 +126,9 @@ node_conf
 grid
 {
   nx_p = $(echo "scale=0 ; ($xmax - $xmin) / $dx" | bc),
-  load_balance = .true.,
-  lb_type = "dynamic",
-  n_dynamic = 2000,
+  !load_balance = .true.,
+  !lb_type = "dynamic",
+  !n_dynamic = 2000,
 }
 
 !----------time step and global data dump timestep number----------
