@@ -8,7 +8,7 @@ NUM_NODES=16 # Default value for chablis
 DIMENSIONS=1
 RQM=25
 PPC=32
-PARTICLEINTERPOLATION='linear'
+PARTICLEINTERPOLATION='quadratic' # 'linear' or 'quadratic'
 #dx=0.1
 
 interactive='false'
@@ -21,14 +21,16 @@ print_usage() {
   printf "  -e thermal velocity of upstream electrons in units of c\n"
   printf "  -b strength of upstream field in units of e (c/w_p) / (m_e*c^2) \n"
   printf "  -v flow velocity of upstream plasma in units of c\n"
+  printf "  -m set ion mass ratio (default: 25)\n"
 }
 
-while getopts 'i:e:b:v:' flag; do
+while getopts 'i:e:b:v:m:' flag; do
     case "${flag}" in
         i) v_i="${OPTARG}" ;;
         e) v_e="${OPTARG}" ;;
         b) B_perp="${OPTARG}" ;;
         v) ufl="${OPTARG}" ;;
+        m) RQM="${OPTARG}" ;;
         *) print_usage
              exit 1 ;;
     esac
@@ -45,9 +47,11 @@ INPUTFILENAME=B_${B_perp}_ufl_${ufl}_vi_${v_i}_ve_${v_e}.1d
 
 # Use math to derive some variables from given inputs
 ion_gyrotime=$(echo "$RQM/$B_perp" | bc) # ion gyroperiod in OSIRIS units
-tmax=$(echo "scale=0 ; $ion_gyrotime * 5" | bc) # simulate 20 ion gyroperiods in order to get reformation
+n_gyrotimes=4
+tmax=$(echo "scale=0 ; $ion_gyrotime * $n_gyrotimes" | bc) # simulate 20 ion gyroperiods in order to get reformation
 xmax=$(echo "$tmax*$ufl" | bc) # multiply by 3/2 (shock speed is 3/2 the flow speed) and then 2 so that boundary effects are negligible
-dx=$(echo "scale=5; $v_e/.14" | bc) # resolve the electron debye length
+dx=$(echo "scale=5; $v_e/.14" | bc) # paper I read said this is necessary resolution
+# dx=$v_e # resolve the debye length?
 dt=$(echo "scale=4; $dx*98/100" | bc) # maximize time step
 ndump=$(echo "scale=0; $tmax / (400 * $dt)" | bc) # full simulation should have 200 dumps
 
@@ -119,7 +123,7 @@ el_mag_fld
 !----------boundary conditions for em-fields ----------
 emf_bound 
 {
-  type(1:2,1) = "reflecting", "open",
+  type(1:2,1) = "reflecting", "reflecting",
 }
 
 !----------em-field diagnostics---------------
@@ -142,7 +146,7 @@ cathode
 {
  dir = 1,  ! direction to inject particles
  wall = 2, ! wall to inject particles from
- 
+
  ! time profile information
  t_start = -$(echo "$xmax / $ufl" | bc),
  t_rise = 0.0, 
@@ -157,10 +161,6 @@ species
   num_par_max = 6000000,
   rqm=-1.0,
   num_par_x = $PPC,
-  free_stream = .false.,
-  !q_real = -1.0,
-  !if_collide = .true.,
-  !if_like_collide = .true.,
 }
 
 
@@ -288,7 +288,8 @@ diag_species
 !----------smoothing for currents----------
 !smooth
 !{
-!  type(1:1) = "5pass",
+!  type(1:1) = "compensated",
+!  order(1:1) = 1,
 !}
 
 EOF

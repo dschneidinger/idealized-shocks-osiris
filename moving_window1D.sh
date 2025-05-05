@@ -7,7 +7,7 @@ set -e  # Exit immediately if a command exits with a non-zero status
 NUM_NODES=16 # Default value for chablis
 DIMENSIONS=1
 RQM=25
-PPC=32
+PPC=64
 PARTICLEINTERPOLATION='quadratic'
 dx=0.1
 
@@ -21,14 +21,16 @@ print_usage() {
   printf "  -e thermal velocity of upstream electrons in units of c\n"
   printf "  -b strength of upstream field in units of e (c/w_p) / (m_e*c^2) \n"
   printf "  -v flow velocity of upstream plasma in units of c\n"
+  printf "  -m set ion mass ratio (default: 25)\n"
 }
 
-while getopts 'i:e:b:v:' flag; do
+while getopts 'i:e:b:v:m:' flag; do
     case "${flag}" in
         i) v_i="${OPTARG}" ;;
         e) v_e="${OPTARG}" ;;
         b) B_perp="${OPTARG}" ;;
         v) ufl="${OPTARG}" ;;
+        m) RQM="${OPTARG}" ;;
         *) print_usage
              exit 1 ;;
     esac
@@ -47,7 +49,7 @@ INPUTFILENAME=MV_B_${B_perp}_ufl_${ufl}_vi_${v_i}_ve_${v_e}.1d
 ion_gyrotime=$(echo "$RQM/$B_perp" | bc) # ion gyroperiod in OSIRIS units
 tmax=$(echo "scale=0 ; $ion_gyrotime * 20" | bc) # simulate 14 ion gyroperiods in order to get reformation
 xmax=$(echo "3/2*$tmax*$ufl" | bc) # multiply by 3/2 (shock speed is 3/2 the flow speed) and then 2 so that boundary effects are negligible
-dx=$v_e # resolve the electron debye length
+dx=$(echo "$v_e * 3.4" | bc) # resolve the electron debye length
 dt=$(echo "scale=4; $dx*99/100" | bc) # maximize time step
 ndump=$(echo "scale=0; $tmax / (200 * $dt)" | bc) # full simulation should have 200 dumps
 

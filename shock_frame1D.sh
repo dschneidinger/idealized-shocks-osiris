@@ -57,9 +57,9 @@ beta_tot=$(echo "scale=${PRECISION} ; 2*$RQM*$v_i^2/$B_perp^2 + 2*$v_e^2/$B_perp
 r=$(echo "scale=${PRECISION} ; -($M_A^2 + 5/2 * ($beta_tot + 1)) + sqrt(($M_A^2 + 5/2 * ($beta_tot + 1))^2 + 8*$M_A^2)" | bc) # compression ratio
 B_d=$(echo "scale=${PRECISION} ; $B_perp * $r" | bc) # downstream magnetic field in OSIRIS units
 v_d=$(echo "scale=${PRECISION} ; -1*$ufl / $r" | bc) # downstream flow speed in OSIRIS units
-vth_d_squared=$(echo "scale=${PRECISION} ; $ufl^2/(2*$r) * ($beta_tot / $M_A^2 + 2*($r - 1) / $r + 1 / $M_A^2 * (1 - ($B_d/$B_perp)^2))" | bc) # downstream thermal speed in OSIRIS units
+# vth_d_squared=$(echo "scale=${PRECISION} ; $ufl^2/(2*$r) * ($beta_tot / $M_A^2 + 2*($r - 1) / $r + 1 / $M_A^2 * (1 - ($B_d/$B_perp)^2))" | bc) # downstream thermal speed in OSIRIS units
 vth_u_squared=$(echo "scale=${PRECISION} ; $v_i^2 + ($v_e^2)/$RQM" | bc) # upstream thermal speed in OSIRIS units
-# vth_d_squared=$(echo "scale=${PRECISION} ; (1 + $heat_capacity * $M_A^2 *(1 - 1/$r) + 1 / $beta_tot * (1 - $r^2))*$vth_u_squared"| bc)
+vth_d_squared=$(echo "scale=${PRECISION} ; (1 + $heat_capacity * $M_A^2 *(1 - 1/$r) + 1 / $beta_tot * (1 - $r^2))*$vth_u_squared"| bc)
 v_id=$(echo "scale=${PRECISION} ; sqrt($vth_d_squared / (1 + 1 / $Ti_over_Te))" | bc) # downstream ion thermal speed
 v_ed=$(echo "scale=${PRECISION} ; sqrt($vth_d_squared * $RQM / ($Ti_over_Te + 1))" | bc) # downstream electron thermal speed
 ufl=$(echo "scale=${PRECISION} ; $ufl * -1" | bc) # upstream flow speed in OSIRIS units
@@ -164,17 +164,17 @@ el_mag_fld
   type_init_e(1:3) = "math func", "math func", "math func",
   ext_e_mfunc(1) = "0.0",
   ext_e_mfunc(2) = "0.0",
-  ext_e_mfunc(3) = "$(echo "-1* $B_perp * $ufl" | bc)",
+  ext_e_mfunc(3) = "$(echo "scale=$PRECISION; -1* $B_perp * $ufl" | bc)",
 
   type_init_b(1:3) = "math func", "math func", "math func",
   init_b_mfunc(1) = "0.0",
-  init_b_mfunc(2) = "$(echo "$B_d * 0.5" | bc) * (1.0 + tanh((-x1 - 0.0) / $transition_width))",
+  init_b_mfunc(2) = "$(echo "($B_d - $B_perp) * 0.5" | bc) * (1.0 + tanh((-x1 - 0.0) / $transition_width))",
   init_b_mfunc(3) = "0.0",
   
   type_init_e(1:3) = "math func", "math func", "math func",
   init_e_mfunc(1) = "0.0",
   init_e_mfunc(2) = "0.0",
-  init_e_mfunc(3) = "$(echo "-1.0 * $B_d * $v_d * 0.5" | bc) * (1.0 + tanh((-x1 - 0.0) / $transition_width))",
+  init_e_mfunc(3) = "$(echo "-1.0 * ($B_d * $v_d - $B_perp* $ufl) * 0.5" | bc) * (1.0 + tanh((-x1 - 0.0) / $transition_width))",
 
 }
 
@@ -207,7 +207,7 @@ species
   name = "electrons_dn",
   num_par_max = 6000000,
   rqm=-1.0,
-  num_par_x = $((2*$PPC)),
+  num_par_x = $((4*$PPC)),
 }
 
 
@@ -270,7 +270,7 @@ species
   name = "ions_dn",
   num_par_max = 6000000,
   rqm=$RQM,
-  num_par_x = $((2*$PPC)),
+  num_par_x = $((4*$PPC)),
 }
 
 !----------information for species IONS DOWN ----------
@@ -474,10 +474,10 @@ diag_species
 }
 
 !----------smoothing for currents----------
-smooth
-{
-  type(1:1) = "5pass",
-}
+!smooth
+!{
+!  type(1:1) = "5pass",
+!}
 
 EOF
 
