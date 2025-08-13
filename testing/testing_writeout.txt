@@ -2,16 +2,16 @@
 !----------global simulation parameters----------
 simulation
 {
-  algorithm = "cuda",
+  !algorithm = "cuda",
 }
 
 
 !--------the node configuration for this simulation--------
 node_conf 
 {
-  node_number = 2, 1, ! number of GPUs you are using
+  node_number = 4, 4, ! number of GPUs you are using
   n_threads = 1, ! number of threads per GPU
-  tile_number = 4, 32, ! n_tiles_tot should be greater than n_cells_tot / 1024 and be a power of two. Refer to osiris cuda documentation
+  !tile_number = 4, 32, ! n_tiles_tot should be greater than n_cells_tot / 1024 and be a power of two. Refer to osiris cuda documentation
   if_periodic(1:2) = .true., .false.,
 }
 
@@ -54,28 +54,28 @@ space
 time
 {
   tmin = 0.0,
-  tmax = 60000.0, ! Just to make your life easier, your upstream gyrotime for an rqm of 100 is 2500.0 wpe^-1
+  tmax = 60000.0, ! Just to make your life easier, your upstream gyrotime for an rqm of 100
 }
 
 !----------field solver set up----------
 el_mag_fld
 {
   type_init_b(1:3) = "math func", "math func", "math func",
-  init_b_mfunc(1) = "if(x2 < 100, 0.0, if(x2 < 133.33333333333334, 0.16, 0.04))", ! x profile
+  init_b_mfunc(1) = "if(x2 < 100, 0.0, if(x2 < 133.33333333333334, 0.0, 0.0))", ! x profile
   init_b_mfunc(2) = "0.0",
   init_b_mfunc(3) = "0.0",
 
   type_init_e(1:3) = "math func", "math func", "math func",
   init_e_mfunc(1) = "0.0", ! x profile
   init_e_mfunc(2) = "0.0",
-  init_e_mfunc(3) = "if(x2 > 100, if(x2 < 133.33333333333334, 0.0016, 0.0), 0.0)", 
+  init_e_mfunc(3) = "if(x2 > 100, if(x2 < 133.33333333333334, 0.0, 0.0), 0.0)", 
 }
 
 !----------boundary conditions for em-fields ----------
 emf_bound
 {
   type(1:2,2) = "open", "open", ! boundaries for x2
-  vpml_bnd_size = 5,                   ! Found to provide good results in a 2D test, larger than the default of 8
+  vpml_bnd_size = 5,
   vpml_diffuse(1:2,1) = .true., .true., ! Allows for damping of electrostatic fields in vpml
   vpml_diffuse(1:2,2) = .true., .true.,
 }
@@ -101,7 +101,7 @@ species
 {
   name = "electrons",
   rqm = -1.0,
-  num_par_x(1:2) = 30, 30, ! number of particles per cell in x and y directions
+  num_par_x(1:2) = 5, 5, ! number of particles per cell in x and y directions
 }
 
 !----------inital proper velocities electrons-----------------
@@ -117,7 +117,7 @@ udist
 profile
 {
   profile_type = "math func",
-  math_func_expr = "if(x2 < 100, 2, if(x2 < 133.33333333333334, 4.0, 1.0))",
+  math_func_expr = "if(x2 < 100, 50, if(x2 < 133.33333333333334, 4.0, 1.0))",
 }
 
 !----------boundary conditions for electrons----------
@@ -149,7 +149,7 @@ species
 {
   name = "background_ions",
   rqm = 100,
-  num_par_x(1:2) = 30, 30, ! number of particles per cell in x and y directions
+  num_par_x(1:2) = 5, 5, ! number of particles per cell in x and y directions
 }
 
 !----------inital proper velocities background ions-----------------
@@ -199,7 +199,7 @@ species
 {
   name = "piston_ions",
   rqm= 100,
-  num_par_x = 30, 30, ! number of particles per cell in x and y directions
+  num_par_x = 5, 5, ! number of particles per cell in x and y directions
 }
 
 !----------information for piston ions ----------
@@ -214,7 +214,7 @@ udist
 profile
 {
   profile_type = "math func",
-  math_func_expr = "if(x2 < 100, 2, 0.0)",
+  math_func_expr = "if(x2 < 100, 50, 0.0)",
 }
 
 

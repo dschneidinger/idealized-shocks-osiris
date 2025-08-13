@@ -13,9 +13,9 @@ def get_template_config(template_type: str, **kwargs):
             'xmax': [-10, 10], 
             'ymax': [0, 400],
             'rqm': 100,
-            "num_par_x": [30, 30],
-            'n0_p': 2, # Density of the piston in n0
-            'B0': .04, # Background magnetic field in osiris units
+            "num_par_x": [5, 5],
+            'n0_p': 50, # Density of the piston in n0
+            'B0': 0.0, # Background magnetic field in osiris units
             'vthe_p': 0.001, # Thermal velocity of the piston electrons in c
             'vthe_b': 0.0001, # Thermal velocity of the background electrons in c
             'v_p': 0.01, # Velocity of the piston in c
@@ -31,7 +31,7 @@ def get_template_config(template_type: str, **kwargs):
         }
     }
     defaults = {
-        "node_number": [2, 1],
+        "node_number": [4, 4],
         "emf_boundary_x2": ["open", "open"],
         "part_boundary_x2": ["thermal", "thermal"],
         "reports": '"charge"',
@@ -157,7 +157,7 @@ space
 time
 \u007b
   tmin = 0.0,
-  tmax = {config["tmax"]}, ! Just to make your life easier, your upstream gyrotime for an rqm of {config["rqm"]} is {config["rqm"] / config['B0']} wpe^-1
+  tmax = {config["tmax"]}, ! Just to make your life easier, your upstream gyrotime for an rqm of {config["rqm"]}
 \u007d
 
 !----------field solver set up----------
@@ -178,7 +178,7 @@ el_mag_fld
 emf_bound
 \u007b
   type(1:2,2) = "{config["emf_boundary_x2"][0]}", "{config["emf_boundary_x2"][1]}", ! boundaries for x2
-  vpml_bnd_size = 5,                   ! Found to provide good results in a 2D test, larger than the default of 8
+  vpml_bnd_size = 5,
   vpml_diffuse(1:2,1) = .true., .true., ! Allows for damping of electrostatic fields in vpml
   vpml_diffuse(1:2,2) = .true., .true.,
 \u007d
