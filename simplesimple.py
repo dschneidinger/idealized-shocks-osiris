@@ -15,13 +15,36 @@ def get_template_config(template_type: str, **kwargs):
             'rqm': 100,
             "num_par_x": [5, 5],
             'n0_p': 50, # Density of the piston in n0
-            'B0': 0.0, # Background magnetic field in osiris units
+            'B0': 0.04, # Background magnetic field in osiris units
             'vthe_p': 0.001, # Thermal velocity of the piston electrons in c
             'vthe_b': 0.0001, # Thermal velocity of the background electrons in c
             'v_p': 0.01, # Velocity of the piston in c
-            'dx': 0.3, # c/wpe / n_cells
+            'dx': 0.5, # c/wpe / n_cells
             'piston_edge': 100, # Position of the piston edge in y
             "interpolation": "cubic",
+            "nx_p": [None, None],
+            "ndump": None,
+            "dt": None,
+            "tmax": None,
+            "tile_number": [None, None],
+            'vthi_p': None,
+        },
+        "debug": {  # Fallback with reasonable defaults
+            'xmax': [-10, 10], 
+            'ymax': [0, 400],
+            'rqm': 100,
+            "num_par_x": [5, 5],
+            'n0_p': 50, # Density of the piston in n0
+            'B0': 0.04, # Background magnetic field in osiris units
+            'vthe_p': 0.01, # Thermal velocity of the piston electrons in c
+            'vthe_b': 0.001, # Thermal velocity of the background electrons in c
+            'v_p': 0.01, # Velocity of the piston in c
+            'dx': 0.2, # c/wpe / n_cells
+            'piston_edge': 100, # Position of the piston edge in y
+            "interpolation": "cubic",
+            "smooth_type": "none",
+            "smooth_order": 1,
+            "vpml_bnd_size": 5,
             "nx_p": [None, None],
             "ndump": None,
             "dt": None,
@@ -31,7 +54,7 @@ def get_template_config(template_type: str, **kwargs):
         }
     }
     defaults = {
-        "node_number": [4, 4],
+        "node_number": [2, 1],
         "emf_boundary_x2": ["open", "open"],
         "part_boundary_x2": ["thermal", "thermal"],
         "reports": '"charge"',
@@ -59,6 +82,9 @@ def get_template_config(template_type: str, **kwargs):
     config['dt'] = config['ymax'][-1] / config["nx_p"][1] / np.sqrt(2.0)
     config["ndump"] = int(config["tmax"] / config['dt'] / 256) # 256 dumps total
 
+    if template_type == "debug":
+        config["ndump"] = 80
+        config["tmax"] = config['tmax'] / 10.0
 
     n_tiles_min = config['nx_p'][0] * config['nx_p'][1] // 1024
 
@@ -178,7 +204,7 @@ el_mag_fld
 emf_bound
 \u007b
   type(1:2,2) = "{config["emf_boundary_x2"][0]}", "{config["emf_boundary_x2"][1]}", ! boundaries for x2
-  vpml_bnd_size = 5,
+  vpml_bnd_size = {config['vpml_bnd_size']},
   vpml_diffuse(1:2,1) = .true., .true., ! Allows for damping of electrostatic fields in vpml
   vpml_diffuse(1:2,2) = .true., .true.,
 \u007d
@@ -212,8 +238,10 @@ udist
 \u007b
   use_spatial_uth = .true.,
   use_spatial_ufl = .true.,
-  spatial_uth = "if(x2 < {config['piston_edge'] + config['compression_length']}, {config['vthe_p']}, {config['vthe_b']})", ! thermal velocity of the electrons in c
-  spatial_ufl = "if(x2 < {config['piston_edge'] + config['compression_length']}, {config['v_p']}, 0.0)", ! drift velocity of the electrons in c
+  spatial_uth(1) = "if(x2 < {config['piston_edge'] + config['compression_length']}, {config['vthe_p']}, {config['vthe_b']})",
+  spatial_uth(2) = "if(x2 < {config['piston_edge'] + config['compression_length']}, {config['vthe_p']}, {config['vthe_b']})",
+  spatial_uth(3) = "if(x2 < {config['piston_edge'] + config['compression_length']}, {config['vthe_p']}, {config['vthe_b']})",
+  spatial_ufl(1:3) = "0.0", "if(x2 < {config['piston_edge'] + config['compression_length']}, {config['v_p']}, 0.0)", "0.0", ! drift velocity of the electrons in c
 \u007d
 
 !----------density profile for electrons----------
@@ -259,7 +287,7 @@ species
 udist
 \u007b
   uth_type = "thermal",
-  uth = {config['vthi_b']}, ! thermal velocity of the background ions in c
+  uth(1:3) = {config['vthi_b']}, {config['vthi_b']}, {config['vthi_b']},
   use_spatial_ufl = .true.,
   spatial_ufl(1) = 0.0,
   spatial_ufl(2) = "if(x2 < {config['piston_edge'] + config['compression_length']}, {config['v_p']}, 0.0)", ! drift velocity of the background ions in c
@@ -309,7 +337,7 @@ species
 
 udist
 \u007b
-  uth = {config['vthi_p']}, 
+  uth(1:3) = {config['vthi_p']}, {config['vthi_p']}, {config['vthi_p']},
   ufl(1:3) = 0.00, {config['v_p']}, 0.00,
 \u007d
 
@@ -345,6 +373,13 @@ diag_species
   ps_nx(1:2) = {config["ps_nx"][0]}, {config["ps_nx"][1]},
   phasespaces = "p1x1", "p1x2", "p2x1", "p2x2",
 \u007d
+
+! ------ Current smoothing -------
+smooth
+\u007b
+  type = "{config['smooth_type']}",
+  order = {config['smooth_order']},
+\u007d
 '''
 
 def main(template_type, inputfile_name, **kwargs):
@@ -366,7 +401,7 @@ if __name__ == "__main__":
   import argparse
   parser = argparse.ArgumentParser(description="Run simplified MagShockZ analysis and generate OSIRIS input file.")
   parser.add_argument('-i', '--inputfile_name', type=str, default="testing_writeout.txt", help="Name of the output input file for OSIRIS")
-  parser.add_argument('-t', '--template_type', type=str, default="basic", help="Type of template configuration to use")
+  parser.add_argument('-t', '--template_type', type=str, default="debug", help="Type of template configuration to use")
   args = parser.parse_args()
-
+  print("Template type:", args.template_type)
   main(template_type=args.template_type, inputfile_name=args.inputfile_name)

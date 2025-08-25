@@ -1,6 +1,6 @@
 raw_data/
 save_data/
 analysis_scripts/__pycache__/
-**.mp4
+**/*.mp4
 **/MS/
 **/run-info
