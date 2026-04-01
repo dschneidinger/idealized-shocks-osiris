@@ -1,0 +1,257 @@
+! Template file for a 2D reflecting-wall shock
+! Necessary parameters for Jinja are:
+! - config : {
+!    "algorithm": {"cuda", "cpu"},
+!    "node_number_x": int,
+!    "node_number_y": int,
+!    "nx_p": int,
+!    "ny_p": int,
+!    "dt": float,
+!    "tmax": float,
+!    "ndump": int,
+!    "xmin": float,
+!    "xmax": float,
+!    "ymin": float,
+!    "ymax": float,
+!    "B"   : float,
+!    "theta": float,
+!    "interpolation": {"linear", "quadratic", "cubic"},
+!    "vth_e": float,
+!    "vth_i": float,
+!    "ufl": float,
+!    "PPC": int,
+!    "RQM": float,
+! }
+
+{% set required_keys = ['algorithm', 'node_number_x', 'node_number_y', 'nx_p', 'ny_p', 'dt', 'tmax', 'ndump', 'xmin', 'xmax', 'ymin', 'ymax', 'B', 'theta', 'interpolation', 'vth_e', 'vth_i', 'ufl', 'PPC', 'RQM'] %}
+{% for key in required_keys %}
+  {% if key not in config %}
+    {{ raise_error("Error: Missing required config key '" ~ key ~ "'") }}
+  {% endif %}
+{% endfor %}
+
+!----------global simulation parameters----------
+simulation
+{
+    {% if config['algorithm'] == 'cuda' %}
+    algorithm = "cuda",
+    {% endif %}
+}
+
+!--------the node configuration for this simulation--------
+node_conf 
+{
+ node_number(1:2) = {{ config['node_number_x'] }}, {{ config['node_number_y'] }},
+ if_periodic(1:2) = .true., .false.,
+}
+
+!----------spatial grid----------
+grid
+{
+  nx_p(1:2) = {{ config["nx_p"]}}, {{ config["ny_p"]}},
+}
+
+!----------time step and global data dump timestep number----------
+time_step 
+{
+  dt     = {{ config["dt"]}},
+  ndump  = {{ config["ndump"] }}, 
+}
+
+!----------spatial limits of the simulations----------
+space 
+{
+  xmin(1:2) =  {{ config["xmin"]}}, {{ config["ymin"]}},
+  xmax(1:2) =  {{ config["xmax"]}}, {{ config["ymax"]}},
+}
+
+!----------time limits ----------
+time 
+{
+  tmin = 0.0d0, tmax  = {{ config["tmax"] }},
+}
+
+!----------field solver set up----------
+
+el_mag_fld 
+{
+  ext_fld = "static",
+  type_ext_b(1:3) = "uniform", "uniform", "uniform",
+  ext_b0(1:3) = {{ config['B'] * cos(config['theta']) }}, {{ config['B'] * sin(config['theta']) }}, 0.0,
+  
+  type_ext_e(1:3) = "uniform", "uniform", "uniform",
+  ext_e0(1:3) = 0.0, 0.0, {{ config['B'] * config['ufl'] * sin(config['theta']) }},
+}
+
+
+!----------boundary conditions for em-fields ----------
+emf_bound 
+{
+  type(1:2,1) = "reflecting", "open",
+}
+
+!----------em-field diagnostics---------------
+diag_emf
+{
+  ndump_fac = 1,
+  ndump_fac_ene_int = 1,
+  reports = "part_e1", "part_e3", "part_b2",
+  #TODO include spatial averaging if desired
+}
+
+!----------number of particle species----------
+particles
+{ 
+  num_cathode = 2,
+  num_species = 0,
+  interpolation = "{{ config['interpolation']}}",
+}
+
+cathode
+{
+ dir = 1,  ! direction to inject particles
+ wall = 2, ! wall to inject particles from
+ 
+ ! time profile information
+ t_start = {{ -config['xmax'] / config['ufl'] }},
+ t_rise = 3.0, 
+ t_flat = 1.0d9, 
+ t_fall = 3.0,
+ 
+ ! transverse profile information
+ density = 1.0,
+}
+
+!----------information for ELECTRONS ----------
+species
+{
+  name = "e",
+  num_par_max = {{ config['nx_p'] * config['ny_p'] * config['PPC'] * 2 }},
+  rqm = -1.0,
+  num_par_x(1:2) = {{ config['PPC'] }}, {{ config['PPC'] }},
+}
+
+
+
+!----------information for ELECTRONS ----------
+
+udist
+{
+  uth(1:3) = {{ config['vth_e'] }}, {{ config['vth_e'] }}, {{ config['vth_e'] }},
+  ufl(1:3) = {{ -config['ufl']}}, 0.00, 0.00,
+}
+
+
+!----------boundary conditions for ELECTRONS----------
+
+spe_bound
+{
+  type(1:2,1) = "reflecting", "thermal",
+  uth_bnd(1:3) = {{ config['vth_e'] }}, {{ config['vth_e'] }}, {{ config['vth_e'] }},
+  ufl_bnd(1:3) = {{ -config['ufl']}}, 0.00, 0.00,
+}
+
+diag_species
+{
+ ndump_fac = 1, 
+ reports = "charge",
+ rep_udist = "ufl1",
+ ndump_fac_ene = 1,
+ ndump_fac_pha = 1, 
+ ndump_fac_raw = 0,
+
+ ps_xmin(1:2) =  {{ config['xmin'] }}, {{ config['ymin'] }},
+ ps_xmax(1:2) =  {{ config['xmax'] }}, {{ config['ymax'] }},
+ ps_nx(1:2)   =  2048, 2048,
+ ps_pmin(1:3) = {{ -config['ufl'] - config['vth_e'] }}, {{ -config['ufl'] - config['vth_e'] }}, {{ -config['vth_e'] }},
+ ps_np(1:3)   = 2048,  1024,  256,
+ ps_pmax(1:3) = {{ config['ufl'] + config['vth_e'] }}, {{ config['ufl'] + config['vth_e'] }}, {{ config['vth_e'] }},
+ if_ps_p_auto(1:3) = .false., .false., .false., 
+
+ ps_gammamin = 1.0, 
+ ps_gammamax = 1.001,
+ ps_ngamma = 1024,
+ if_ps_gamma_auto = .true.,
+
+ phasespaces = "p1x1", "p2x1", "p2x2", "p1x2",
+
+ raw_gamma_limit = 0.0,
+ raw_fraction = 1.0,
+ raw_math_expr = "1.0",
+
+}
+
+cathode
+{
+ dir = 1,  ! direction to inject particles
+ wall = 2, ! wall to inject particles from
+ 
+ ! time profile information
+ t_start = {{ -config['xmax'] / config['ufl'] }},
+ t_rise = 3.0,
+ t_flat = 1.0d9,
+ t_fall = 3.0,
+ 
+ ! transverse profile information
+ density = 1.0,
+}
+
+!----------information for IONS ----------
+species
+{
+  name = "ions",
+  num_par_max = {{ config['nx_p'] * config['ny_p'] * config['PPC'] * 2 }},
+  rqm = {{ config['RQM'] }},
+  num_par_x(1:2) = {{ config['PPC'] }}, {{ config['PPC'] }},
+}
+
+
+!----------information for species IONS ----------
+
+udist
+{
+  uth(1:3) = {{ config['vth_i'] }}, {{ config['vth_i'] }}, {{ config['vth_i'] }},
+  ufl(1:3) = {{ -config['ufl'] }}, 0.00, 0.00,
+}
+
+!----------boundary conditions for IONS ----------
+
+spe_bound
+{
+  type(1:2,1) =   "reflecting", "thermal",
+  uth_bnd(1:3,2,1) = {{ config['vth_i'] }}, {{ config['vth_i'] }}, {{ config['vth_i'] }},
+  !ufl_bnd(1:3,2,1) = {{ -config['ufl'] }}, 0, 0,
+}
+
+
+
+!----------diagnostic for IONS ----------
+
+diag_species
+{
+ ndump_fac = 1, 
+ reports = "charge",
+ rep_udist = "ufl1",
+ ndump_fac_ene = 1,
+ ndump_fac_pha = 1, 
+ ndump_fac_raw = 0,
+
+ ps_xmin(1:2) =  {{ config['xmin'] }}, {{ config['ymin'] }},
+ ps_xmax(1:2) =  {{ config['xmax'] }}, {{ config['ymax'] }},
+ ps_nx(1:2)   =  2048, 2048,
+ ps_pmin(1:3) = {{ -config['ufl'] - config['vth_i'] }}, {{ -config['ufl'] - config['vth_i'] }}, {{ -config['vth_i'] }},
+ ps_np(1:3)   = 2048,  1024,  256,
+ ps_pmax(1:3) = {{ config['ufl'] + config['vth_i'] }}, {{ config['ufl'] + config['vth_i'] }}, {{ config['vth_i'] }},
+ if_ps_p_auto(1:3) = .false., .false., .false., 
+ ps_gammamin = 1.0, 
+ ps_gammamax = 1.001,
+ ps_ngamma = 1024,
+ if_ps_gamma_auto = .true.,
+
+ phasespaces = "p1x1", "p2x1", "p2x2", "p1x2",
+
+ raw_gamma_limit = 0.0,
+ raw_fraction = 1.0,
+ raw_math_expr = "1.0",
+
+}
