@@ -80,77 +80,77 @@ class Simulation:
     
     @classmethod
     def from_dimensionless(cls,
-                          mach_number: float,
-                          beta_upstream: float,
-                          mass_ratio: float = 25.0,
-                          theta_deg: float = 0.0,
-                          temp_ratio: float = 1.0,
-                          nx_p: int = 2048,
-                          ny_p: int = 2048,
+                          Alfven_Mach_number: float,
+                          beta_e_upstream: float,
+                          v_A_over_c: float,
+                          theta_rad: float,
+                          temp_ratio: float,
+                          mass_ratio: float,
+                          dx: float,
+                          xmax_ion: float,
+                          ymax_ion: float,
+                          ppc: int,
+                          total_time_wci: float,
+                          algorithm: str = "cpu",
+                          n_dumps_total = 256,
                           node_number_x: int = 4,
                           node_number_y: int = 4,
-                          ppc: int = 4,
-                          xmax: float = 100.0,
-                          ymax: float = 50.0,
-                          total_time: float = 500.0,
-                          ndump: int = 50,
-                          algorithm: str = "cpu",
                           interpolation: str = "quadratic") -> 'Simulation':
         """
         Create a simulation from dimensionless parameters.
         
         Args:
-            mach_number: Ratio of flow velocity to Alfven speed (Ma = u/vA)
-            beta_upstream: Ratio of thermal to magnetic pressure (β = 2μ₀nkT/B²)
-            mass_ratio: Ion to electron mass ratio (mi/me)
-            theta_deg: Magnetic field angle in degrees
+            Alfven_Mach_number: Ratio of flow velocity to Alfven speed (Ma = u/vA)
+            beta_e_upstream: Ratio of electron thermal to magnetic pressure (β_e = 2μ₀n_e kT_e/B²)
+            v_A_over_c: Ratio of Alfven speed to speed of light (v_A/c)
+            theta_rad: Magnetic field angle in radians
             temp_ratio: Ion to electron temperature ratio (Ti/Te)
-            nx_p: Number of grid points in x
-            ny_p: Number of grid points in y
-            node_number_x: Number of parallel nodes in x
-            node_number_y: Number of parallel nodes in y
-            ppc: Particles per cell
-            xmax: Maximum x coordinate in c/ωpe
-            ymax: Maximum y coordinate in c/ωpe
-            total_time: Total simulation time in 1/ωpe
-            ndump: Number of timesteps between dumps
+            mass_ratio: Ion to electron mass ratio (mi/me)
+            ppc: Particles per cell in each direction
+            xmax_ion: Maximum x coordinate in c/ωpi
+            ymax_ion: Maximum y coordinate in c/ωpi
+            total_time_wci: Total simulation time in 1/ωci
             algorithm: "cpu" or "cuda"
             interpolation: "linear", "quadratic", or "cubic"
             
         Returns:
             Simulation object configured with the specified parameters
         """
-        theta_rad = np.deg2rad(theta_deg)
         
-        # Calculate thermal velocities from beta and temperature ratio
-        # β = 2 * (v_th^2) / v_A^2  for non-relativistic particles
-        # For ions: β_i = 2 * v_th_i^2 / v_A^2
-        # Since Ma = u_fl / v_A, we have v_A = u_fl / Ma
+        # Upstream parameters are fully specified by the following dimensionless quantities:
+        # - Alfven Mach number (Ma = u_fl / v_A)
+        # - Beta_e (β_e = 2μ₀n_e kT_e/B² = 2 * v_th_e^2 / v_A^2)
+        # - Temperature ratio (Ti/Te = (v_th_i / v_th_e)^2 * mass_ratio)
+        # - Magnetization (v_A / c = omega_ci / omega_pe * sqrt(mass_ratio))
+        # - Shock angle (theta)
+        # - Mass ratio
         
-        # Choose a reference flow velocity in units of c
-        # Typically for non-relativistic shocks: u_fl ~ 0.01 - 0.1 c
-        ufl = 0.1  # in units of c
-        
-        # Calculate Alfven speed
-        v_alfven = ufl / mach_number
-        
-        # Calculate ion thermal velocity from beta
-        # β_total = β_e + β_i = (1 + Ti/Te) * β_e for equal densities
-        beta_electron = beta_upstream / (1.0 + temp_ratio)
-        beta_ion = beta_upstream * temp_ratio / (1.0 + temp_ratio)
-        
-        vth_e = np.sqrt(beta_electron / 2.0) * v_alfven
-        vth_i = np.sqrt(beta_ion / 2.0) * v_alfven
-        
-        # Magnetic field strength (normalized)
-        # v_A = B / sqrt(μ₀ * ρ) = B / sqrt(mi * n) in normalized units
-        # In OSIRIS units: v_A = B / sqrt(RQM) where RQM = mi/me
-        B = v_alfven * np.sqrt(mass_ratio)
-        
-        # Time step: Courant condition dt < dx/c
-        dx = xmax / nx_p
-        dy = ymax / ny_p
-        dt = 0.5 * min(dx, dy)  # Safety factor of 0.5
+        # All quantities are given in normalized (OSIRIS) units
+        B = v_A_over_c * np.sqrt(mass_ratio)
+        B_parallel = B * np.cos(theta_rad)
+        B_perp = B * np.sin(theta_rad)
+        vthe_e = np.sqrt(beta_e_upstream / 2.0) * v_A_over_c
+        vthe_i = np.sqrt(temp_ratio * beta_e_upstream / (2.0 * mass_ratio)) * v_A_over_c
+        # Since the plasma reflects off the wall, we need to divide the flow velocity by 2 to get the correct shock speed in the simulation frame
+        ufl_magnitude = Alfven_Mach_number * v_A_over_c / 2.0
+
+        adiabatic_index = 5.0 / 3.0  # 2D
+        sound_speed = np.sqrt(adiabatic_index * beta_e_upstream / 2.0 * (1 + temp_ratio)) * v_A_over_c
+        magnetosonic_speed = np.sqrt(sound_speed**2 + v_A_over_c**2)
+        magnetosonic_Mach_number = ufl_magnitude / magnetosonic_speed
+        beta_i = 2.0 * vthe_i**2 / v_A_over_c**2
+
+        nx_p = int(xmax_ion * np.sqrt(mass_ratio) / dx)
+        ny_p = int(ymax_ion * np.sqrt(mass_ratio) / dx)
+
+        xmax = xmax_ion * np.sqrt(mass_ratio)
+        ymax = ymax_ion * np.sqrt(mass_ratio)
+
+        # Courant condition
+        dt = 0.95 * dx / np.sqrt(2)
+
+        tmax = total_time_wci * v_A_over_c / np.sqrt(mass_ratio)  # Convert from 1/ωci to 1/ωpe
+        ndump = max(1, int(tmax / (dt * n_dumps_total)))
         
         config = SimulationConfig(
             algorithm=algorithm,
@@ -159,17 +159,17 @@ class Simulation:
             nx_p=nx_p,
             ny_p=ny_p,
             dt=dt,
-            tmax=total_time,
+            tmax=tmax,
             ndump=ndump,
             xmin=0.0,
             xmax=xmax,
             ymin=0.0,
             ymax=ymax,
-            B=B,
-            theta=theta_rad,
-            vth_e=vth_e,
-            vth_i=vth_i,
-            ufl=ufl,
+            B_parallel=B_parallel,
+            B_perp=B_perp,
+            vth_e=vthe_e,
+            vth_i=vthe_i,
+            ufl=ufl_magnitude,
             PPC=ppc,
             RQM=mass_ratio,
             interpolation=interpolation
@@ -177,14 +177,15 @@ class Simulation:
         
         sim = cls(config)
         sim.dimensionless_params = {
-            'mach_number': mach_number,
-            'beta_electron': beta_electron,
-            'beta_ion': beta_ion,
-            'beta_upstream': beta_upstream,
+            'M_A': Alfven_Mach_number,
+            'M_MS': magnetosonic_Mach_number,
+            'beta_electron': beta_e_upstream,
+            'beta_ion': beta_i,
+            'beta_upstream': beta_e_upstream + beta_i,
             'mass_ratio': mass_ratio,
-            'theta_deg': theta_deg,
+            'theta_deg': np.rad2deg(theta_rad),
             'temp_ratio': temp_ratio,
-            'v_alfven': v_alfven
+            'v_alfven': v_A_over_c
         }
         
         return sim
@@ -193,19 +194,18 @@ class Simulation:
     def from_osiris_units(cls,
                          ufl: float,
                          B: float,
-                         theta_deg: float,
+                         theta_rad: float,
                          vth_e: float,
                          vth_i: float,
                          mass_ratio: float,
-                         nx_p: int = 2048,
-                         ny_p: int = 2048,
+                         dx: float,
+                         ppc: int,
+                         xmax: float,
+                         ymax: float,
+                         tmax: float,
+                         ndump: int = 256,
                          node_number_x: int = 4,
                          node_number_y: int = 4,
-                         ppc: int = 4,
-                         xmax: float = 100.0,
-                         ymax: float = 50.0,
-                         total_time: float = 500.0,
-                         ndump: int = 50,
                          algorithm: str = "cpu",
                          interpolation: str = "quadratic") -> 'Simulation':
         """
@@ -216,7 +216,7 @@ class Simulation:
         Args:
             ufl: Flow velocity (units of c)
             B: Magnetic field strength (normalized)
-            theta_deg: Magnetic field angle in degrees
+            theta_rad: Magnetic field angle in radians
             vth_e: Electron thermal velocity (units of c)
             vth_i: Ion thermal velocity (units of c)
             mass_ratio: Ion to electron mass ratio
@@ -235,11 +235,9 @@ class Simulation:
         Returns:
             Simulation object configured with the specified parameters
         """
-        theta_rad = np.deg2rad(theta_deg)
-        
-        dx = xmax / nx_p
-        dy = ymax / ny_p
-        dt = 0.5 * min(dx, dy)
+        nx_p = int(xmax / dx)
+        ny_p = int(ymax / dx)
+        dt = 0.95 * dx / np.sqrt(2)
         
         config = SimulationConfig(
             algorithm=algorithm,
@@ -248,7 +246,7 @@ class Simulation:
             nx_p=nx_p,
             ny_p=ny_p,
             dt=dt,
-            tmax=total_time,
+            tmax=tmax,
             ndump=ndump,
             xmin=0.0,
             xmax=xmax,
@@ -271,24 +269,24 @@ class Simulation:
     
     @classmethod
     def from_real_units(cls,
-                       density_si: float,
-                       temperature_ev: float,
-                       B_tesla: float,
-                       velocity_ms: float,
-                       theta_deg: float = 0.0,
-                       mass_ratio: float = 25.0,
-                       temp_ratio: float = 1.0,
-                       box_length_m: float = 1e-3,
-                       box_height_m: float = 5e-4,
-                       nx_p: int = 2048,
-                       ny_p: int = 2048,
-                       node_number_x: int = 4,
-                       node_number_y: int = 4,
-                       ppc: int = 4,
-                       total_time_s: float = 1e-9,
-                       ndump: int = 50,
-                       algorithm: str = "cpu",
-                       interpolation: str = "quadratic") -> 'Simulation':
+                        density_cc: float,
+                        Te_eV: float,
+                        Ti_eV: float,
+                        B_Gauss: float,
+                        velocity_cms: float,
+                        tmax_s: float,
+                        box_length_cm: float,
+                        box_height_cm: float,
+                        theta_rad: float,
+
+                        mass_ratio: float,
+                        ppc: int,
+                        dx_osiris: float,
+                        node_number_x: int = 4,
+                        node_number_y: int = 4,
+                        ndump: int = 256,
+                        algorithm: str = "cpu",
+                        interpolation: str = "quadratic") -> 'Simulation':
         """
         Create a simulation from real physical units.
         
@@ -315,37 +313,26 @@ class Simulation:
         Returns:
             Simulation object configured with the specified parameters
         """
-        # Calculate plasma frequency
-        omega_pe = np.sqrt(density_si * const.e**2 / (const.epsilon_0 * const.m_e))
+        omega_pe = np.sqrt(density_cc * const.e**2 / (const.epsilon_0 * const.m_e))
         
-        # Convert lengths to normalized units (c/ωpe)
         c_omega_pe = const.c / omega_pe
-        xmax = box_length_m / c_omega_pe
-        ymax = box_height_m / c_omega_pe
+        xmax = (box_length_cm / c_omega_pe).to(u.dimensionless_unscaled).value
+        ymax = (box_height_cm / c_omega_pe).to(u.dimensionless_unscaled).value
         
-        # Convert time to normalized units (1/ωpe)
-        total_time = total_time_s * omega_pe
+        total_time = (tmax_s * omega_pe).to(u.dimensionless_unscaled).value
         
-        # Convert velocities to units of c
-        ufl = velocity_ms / const.c
+        ufl = (velocity_cms / const.c).to(u.dimensionless_unscaled).value
         
-        # Calculate thermal velocities
-        temp_joules = temperature_ev * const.e
-        vth_e_si = np.sqrt(temp_joules / const.m_e)
-        vth_i_si = np.sqrt(temp_ratio * temp_joules / (mass_ratio * const.m_e))
+        vth_e = (np.sqrt(Te_eV / (const.m_e * const.c**2))).to(u.dimensionless_unscaled).value
+        vth_i = (np.sqrt(Ti_eV / (const.m_e * const.c**2)) / np.sqrt(mass_ratio)).to(u.dimensionless_unscaled).value
         
-        vth_e = vth_e_si / const.c
-        vth_i = vth_i_si / const.c
+        B = (B_Gauss / (omega_pe * const.electron_mass * const.speed_of_light / const.elementary_charge * const.e / (const.m_e * omega_pe))).to(u.dimensionless_unscaled).value
+        B_parallel = B * np.cos(theta_rad)
+        B_perp = B * np.sin(theta_rad)
         
-        # Convert magnetic field to normalized units
-        # B_norm = B * e / (me * ωpe)
-        B = B_tesla * const.e / (const.m_e * omega_pe)
-        
-        theta_rad = np.deg2rad(theta_deg)
-        
-        dx = xmax / nx_p
-        dy = ymax / ny_p
-        dt = 0.5 * min(dx, dy)
+        nx_p = int(xmax / dx_osiris)
+        ny_p = int(ymax / dx_osiris)
+        dt = 0.95 * dx_osiris / np.sqrt(2)
         
         config = SimulationConfig(
             algorithm=algorithm,
@@ -360,7 +347,8 @@ class Simulation:
             xmax=xmax,
             ymin=0.0,
             ymax=ymax,
-            B=B,
+            B_perp=B_perp,
+            B_parallel=B_parallel,
             theta=theta_rad,
             vth_e=vth_e,
             vth_i=vth_i,
@@ -372,10 +360,11 @@ class Simulation:
         
         sim = cls(config)
         sim.real_params = {
-            'density_si': density_si,
-            'temperature_ev': temperature_ev,
-            'B_tesla': B_tesla,
-            'velocity_ms': velocity_ms,
+            'density_cc': density_cc,
+            'Te_eV': Te_eV,
+            'Ti_eV': Ti_eV,
+            'B_Gauss': B_Gauss,
+            'velocity_cms': velocity_cms,
             'omega_pe': omega_pe,
             'c_omega_pe': c_omega_pe
         }
@@ -393,7 +382,7 @@ class Simulation:
         v_alfven = self.config.B / np.sqrt(self.config.RQM)
         
         # Mach number
-        mach_number = self.config.ufl / v_alfven
+        mach_number = 2 * self.config.ufl / v_alfven # Remember the factor of 2 in the shock frame
         
         # Beta
         beta_e = 2.0 * self.config.vth_e**2 / v_alfven**2
@@ -427,7 +416,7 @@ class Simulation:
         
         print("\n--- DIMENSIONLESS PARAMETERS ---")
         if self.dimensionless_params:
-            print(f"  Mach Number (Ma):        {self.dimensionless_params['mach_number']:.3f}")
+            print(f"  Mach Number (M_A):        {self.dimensionless_params['mach_number']:.3f}")
             print(f"  Upstream Beta (β):       {self.dimensionless_params['beta_upstream']:.3f}")
             print(f"    - Electron Beta (βe):  {self.dimensionless_params['beta_electron']:.3f}")
             print(f"    - Ion Beta (βi):       {self.dimensionless_params['beta_ion']:.3f}")

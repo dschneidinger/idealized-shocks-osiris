@@ -29,12 +29,16 @@
     {{ raise_error("Error: Missing required config key '" ~ key ~ "'") }}
   {% endif %}
 {% endfor %}
-
+! For my own brain, the shock is propagating in the +x direction, with a reflecting wall at the left boundary (x = xmin).
+! The magnetic field is in the x-y plane, with an angle theta relative to the shock normal (x direction). 
+! The simulation box is periodic in y. Particles are injected from the right boundary (x = xmax) with a drift velocity ufl in the -x direction and thermal spread vth_e and vth_i for electrons and ions respectively.
 !----------global simulation parameters----------
 simulation
 {
     {% if config['algorithm'] == 'cuda' %}
     algorithm = "cuda",
+    {% elif config['algorithm'] == 'cpu' %}
+    algorithm = "cpu",
     {% endif %}
 }
 
@@ -42,7 +46,7 @@ simulation
 node_conf 
 {
  node_number(1:2) = {{ config['node_number_x'] }}, {{ config['node_number_y'] }},
- if_periodic(1:2) = .true., .false.,
+ if_periodic(1:2) = .false., .true.,
 }
 
 !----------spatial grid----------
@@ -61,8 +65,8 @@ time_step
 !----------spatial limits of the simulations----------
 space 
 {
-  xmin(1:2) =  {{ config["xmin"]}}, {{ config["ymin"]}},
-  xmax(1:2) =  {{ config["xmax"]}}, {{ config["ymax"]}},
+  xmin(1:2) =  {{ config["xmin"] }}, {{ config["ymin"] }},
+  xmax(1:2) =  {{ config["xmax"] }}, {{ config["ymax"] }},
 }
 
 !----------time limits ----------
@@ -77,10 +81,11 @@ el_mag_fld
 {
   ext_fld = "static",
   type_ext_b(1:3) = "uniform", "uniform", "uniform",
-  ext_b0(1:3) = {{ config['B'] * cos(config['theta']) }}, {{ config['B'] * sin(config['theta']) }}, 0.0,
+  ext_b0(1:3) = {{ config['B_parallel'] }}, {{ config['B_perp'] }}, 0.0,
   
+  ! E = - v x B
   type_ext_e(1:3) = "uniform", "uniform", "uniform",
-  ext_e0(1:3) = 0.0, 0.0, {{ config['B'] * config['ufl'] * sin(config['theta']) }},
+  ext_e0(1:3) = 0.0, {{ config['ufl'] * config['B_perp'] }}, 0.0,
 }
 
 
@@ -104,7 +109,7 @@ particles
 { 
   num_cathode = 2,
   num_species = 0,
-  interpolation = "{{ config['interpolation']}}",
+  interpolation = "{{ config['interpolation'] }}",
 }
 
 cathode
@@ -138,7 +143,7 @@ species
 udist
 {
   uth(1:3) = {{ config['vth_e'] }}, {{ config['vth_e'] }}, {{ config['vth_e'] }},
-  ufl(1:3) = {{ -config['ufl']}}, 0.00, 0.00,
+  ufl(1:3) = {{ -config['ufl']}}, 0.0, 0.0,
 }
 
 
@@ -153,6 +158,7 @@ spe_bound
 
 diag_species
 {
+#TODO fix this shit
  ndump_fac = 1, 
  reports = "charge",
  rep_udist = "ufl1",
