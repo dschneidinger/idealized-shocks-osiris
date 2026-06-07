@@ -82,10 +82,11 @@ el_mag_fld
   ext_fld = "static",
   type_ext_b(1:3) = "uniform", "uniform", "uniform",
   ext_b0(1:3) = {{ config['B_parallel'] }}, {{ config['B_perp'] }}, 0.0,
-  
-  ! E = - v x B
+
+  ! E = -v x B for upstream v = (-ufl, 0, 0), B = (B_par, B_perp, 0)
+  ! => E = (0, 0, ufl * B_perp)
   type_ext_e(1:3) = "uniform", "uniform", "uniform",
-  ext_e0(1:3) = 0.0, {{ config['ufl'] * config['B_perp'] }}, 0.0,
+  ext_e0(1:3) = 0.0, 0.0, {{ config['ufl'] * config['B_perp'] }},
 }
 
 

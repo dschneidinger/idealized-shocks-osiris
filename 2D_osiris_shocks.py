@@ -24,29 +24,37 @@ class SimulationConfig:
     node_number_y: int
     nx_p: int
     ny_p: int
-    
+
     # Time parameters
     dt: float
     tmax: float
     ndump: int
-    
+
     # Spatial parameters
     xmin: float
     xmax: float
     ymin: float
     ymax: float
-    
-    # Physical parameters
-    B: float
-    theta: float
+
+    # Physical parameters — B decomposed along/perp to shock normal (x1)
+    B_par: float   # B * cos(theta_Bn), along x1
+    B_perp: float  # B * sin(theta_Bn), along x2
     vth_e: float
     vth_i: float
     ufl: float
-    
+
     # Particle parameters
     PPC: int
     RQM: float
     interpolation: str
+
+    @property
+    def B(self) -> float:
+        return np.sqrt(self.B_par**2 + self.B_perp**2)
+
+    @property
+    def theta(self) -> float:
+        return np.arctan2(self.B_perp, self.B_par)
 
 
 class Simulation:
@@ -117,22 +125,28 @@ class Simulation:
             Simulation object configured with the specified parameters
         """
         
-        # Upstream parameters are fully specified by the following dimensionless quantities:
-        # - Alfven Mach number (Ma = u_fl / v_A)
-        # - Beta_e (β_e = 2μ₀n_e kT_e/B² = 2 * v_th_e^2 / v_A^2)
-        # - Temperature ratio (Ti/Te = (v_th_i / v_th_e)^2 * mass_ratio)
-        # - Magnetization (v_A / c = omega_ci / omega_pe * sqrt(mass_ratio))
-        # - Shock angle (theta)
-        # - Mass ratio
-        
-        # All quantities are given in normalized (OSIRIS) units
-        B = v_A_over_c * np.sqrt(mass_ratio)
+        # OSIRIS normalization: time in 1/omega_pe, lengths in c/omega_pe, velocities in c.
+        # B normalized to m_e c omega_pe / e  =>  omega_ce = B_osiris.
+        #
+        # Derivations:
+        #   B_osiris = v_A/c * sqrt(mi/me)
+        #       [from v_A/c = omega_ce / (omega_pe * sqrt(mi/me))]
+        #
+        #   beta_e = 2 vth_e^2 / B_osiris^2  (standard: 2 mu_0 n kTe / B^2 in OSIRIS units)
+        #       => vth_e = sqrt(beta_e / 2) * B_osiris
+        #
+        #   vth_i = vth_e * sqrt(Ti/Te) / sqrt(mi/me)
+        #         = sqrt(beta_e * Ti/Te / 2) * v_A/c
+        #
+        #   ufl = M_A * v_A/c
+        #       (injection speed = upstream speed in shock frame, strong-shock limit V_shock << ufl)
+
+        B = v_A_over_c * np.sqrt(mass_ratio)          # B_osiris = omega_ce / omega_pe
         B_parallel = B * np.cos(theta_rad)
-        B_perp = B * np.sin(theta_rad)
-        vthe_e = np.sqrt(beta_e_upstream / 2.0) * v_A_over_c
-        vthe_i = np.sqrt(temp_ratio * beta_e_upstream / (2.0 * mass_ratio)) * v_A_over_c
-        # Since the plasma reflects off the wall, we need to divide the flow velocity by 2 to get the correct shock speed in the simulation frame
-        ufl_magnitude = Alfven_Mach_number * v_A_over_c / 2.0
+        B_perp     = B * np.sin(theta_rad)
+        vthe_e = np.sqrt(beta_e_upstream / 2.0) * B   # beta_e = 2 vth_e^2 / B_osiris^2
+        vthe_i = np.sqrt(temp_ratio * beta_e_upstream / 2.0) * v_A_over_c
+        ufl_magnitude = Alfven_Mach_number * v_A_over_c  # ufl = M_A * v_A
 
         adiabatic_index = 5.0 / 3.0  # 2D
         sound_speed = np.sqrt(adiabatic_index * beta_e_upstream / 2.0 * (1 + temp_ratio)) * v_A_over_c
@@ -165,7 +179,7 @@ class Simulation:
             xmax=xmax,
             ymin=0.0,
             ymax=ymax,
-            B_parallel=B_parallel,
+            B_par=B_parallel,
             B_perp=B_perp,
             vth_e=vthe_e,
             vth_i=vthe_i,
@@ -238,7 +252,7 @@ class Simulation:
         nx_p = int(xmax / dx)
         ny_p = int(ymax / dx)
         dt = 0.95 * dx / np.sqrt(2)
-        
+
         config = SimulationConfig(
             algorithm=algorithm,
             node_number_x=node_number_x,
@@ -252,8 +266,8 @@ class Simulation:
             xmax=xmax,
             ymin=0.0,
             ymax=ymax,
-            B=B,
-            theta=theta_rad,
+            B_par=B * np.cos(theta_rad),
+            B_perp=B * np.sin(theta_rad),
             vth_e=vth_e,
             vth_i=vth_i,
             ufl=ufl,
@@ -333,7 +347,7 @@ class Simulation:
         nx_p = int(xmax / dx_osiris)
         ny_p = int(ymax / dx_osiris)
         dt = 0.95 * dx_osiris / np.sqrt(2)
-        
+
         config = SimulationConfig(
             algorithm=algorithm,
             node_number_x=node_number_x,
@@ -347,9 +361,8 @@ class Simulation:
             xmax=xmax,
             ymin=0.0,
             ymax=ymax,
+            B_par=B_parallel,
             B_perp=B_perp,
-            B_parallel=B_parallel,
-            theta=theta_rad,
             vth_e=vth_e,
             vth_i=vth_i,
             ufl=ufl,
@@ -378,20 +391,19 @@ class Simulation:
     
     def _calculate_dimensionless_params(self):
         """Calculate dimensionless parameters from OSIRIS units."""
-        # Alfven velocity: v_A = B / sqrt(RQM)
-        v_alfven = self.config.B / np.sqrt(self.config.RQM)
-        
-        # Mach number
-        mach_number = 2 * self.config.ufl / v_alfven # Remember the factor of 2 in the shock frame
-        
-        # Beta
-        beta_e = 2.0 * self.config.vth_e**2 / v_alfven**2
-        beta_i = 2.0 * self.config.vth_i**2 / v_alfven**2
+        B        = self.config.B                          # = sqrt(B_par^2 + B_perp^2)
+        v_alfven = B / np.sqrt(self.config.RQM)          # v_A/c = B_osiris / sqrt(mi/me)
+
+        mach_number = self.config.ufl / v_alfven          # M_A = ufl / v_A
+
+        # beta_e = 2 vth_e^2 / B_osiris^2  (physical electron beta)
+        beta_e = 2.0 * self.config.vth_e**2 / B**2
+        # beta_i = 2 vth_i^2 * (mi/me) / B_osiris^2
+        beta_i = 2.0 * self.config.vth_i**2 * self.config.RQM / B**2
         beta_total = beta_e + beta_i
-        
-        # Temperature ratio
-        temp_ratio = (self.config.vth_i / self.config.vth_e)**2
-        
+
+        temp_ratio = beta_i / beta_e  # Ti/Te
+
         self.dimensionless_params = {
             'mach_number': mach_number,
             'beta_upstream': beta_total,
@@ -400,7 +412,7 @@ class Simulation:
             'mass_ratio': self.config.RQM,
             'theta_deg': np.rad2deg(self.config.theta),
             'temp_ratio': temp_ratio,
-            'v_alfven': v_alfven
+            'v_alfven': v_alfven,
         }
     
     def print_parameters(self, verbose: bool = True):
@@ -427,9 +439,9 @@ class Simulation:
         
         print("\n--- OSIRIS NORMALIZED PARAMETERS ---")
         print(f"  Flow Velocity (ufl):     {self.config.ufl:.4f} c")
-        print(f"  Magnetic Field (B):      {self.config.B:.4f}")
-        print(f"  B_x:                     {self.config.B * np.cos(self.config.theta):.4f}")
-        print(f"  B_y:                     {self.config.B * np.sin(self.config.theta):.4f}")
+        print(f"  Magnetic Field |B|:      {self.config.B:.4f}  (omega_ce/omega_pe)")
+        print(f"  B_par  (x1):             {self.config.B_par:.4f}")
+        print(f"  B_perp (x2):             {self.config.B_perp:.4f}")
         print(f"  Electron Thermal v:      {self.config.vth_e:.4f} c")
         print(f"  Ion Thermal v:           {self.config.vth_i:.4f} c")
         
@@ -486,8 +498,8 @@ class Simulation:
         if cfl_x > 1.0 or cfl_y > 1.0:
             warnings.append(f"⚠ CFL condition violated! (CFL_x={cfl_x:.2f}, CFL_y={cfl_y:.2f})")
         
-        # Check Debye length resolution
-        debye_e = self.config.vth_e  # In normalized units, λD ~ vth
+        # In normalized units lambda_D = vth_e (omega_pe/omega_pe = 1, so lambda_D = vth_e/omega_pe * omega_pe = vth_e)
+        debye_e = self.config.vth_e
         cells_per_debye_x = debye_e / dx
         cells_per_debye_y = debye_e / dy
         if cells_per_debye_x < 1.0 or cells_per_debye_y < 1.0:
@@ -538,8 +550,8 @@ class Simulation:
             'xmax': self.config.xmax,
             'ymin': self.config.ymin,
             'ymax': self.config.ymax,
-            'B': self.config.B,
-            'theta': self.config.theta,
+            'B_parallel': self.config.B_par,
+            'B_perp': self.config.B_perp,
             'vth_e': self.config.vth_e,
             'vth_i': self.config.vth_i,
             'ufl': self.config.ufl,
@@ -586,8 +598,8 @@ class Simulation:
                 'xmax': self.config.xmax,
                 'ymin': self.config.ymin,
                 'ymax': self.config.ymax,
-                'B': self.config.B,
-                'theta': float(self.config.theta),
+                'B_par': self.config.B_par,
+                'B_perp': self.config.B_perp,
                 'vth_e': self.config.vth_e,
                 'vth_i': self.config.vth_i,
                 'ufl': self.config.ufl,
