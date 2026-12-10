@@ -45,7 +45,9 @@ def compute_osiris_params(
     ----------
     beta_e          : Physical electron plasma beta = 2 mu_0 n kT_e / B^2
     temp_ratio      : Ti / Te
-    mach_alfven     : M_A = v_upstream / v_A  (upstream speed in shock rest frame)
+    mach_alfven     : M_A = ufl / v_A, the upstream flow speed in the WALL
+                      (simulation / downstream) frame. The shock-frame Mach
+                      number is larger by ~ r/(r-1) (about 4/3 for r = 4).
     v_alfven_over_c : v_A / c  (magnetization; sets all velocity scales)
     theta_deg       : Angle between shock normal (x1) and B field, in degrees
     mass_ratio      : m_i / m_e  (reduced from 1836 for computational tractability)
@@ -73,14 +75,15 @@ def compute_osiris_params(
           = sqrt(beta_e * Ti/Te / 2) * v_A/c
 
     ufl = M_A * v_A/c
-        upstream injection speed equals the shock-frame upstream velocity
-        in the strong-shock limit where V_shock << ufl
+        injection speed in the wall frame. The shock moves away from the wall
+        at ~ ufl/(r-1), so the shock-frame inflow speed is ~ ufl * r/(r-1).
     """
     theta_rad = np.deg2rad(theta_deg)
 
     B      = v_alfven_over_c * np.sqrt(mass_ratio)  # omega_ce / omega_pe
-    B_par  = B * np.cos(theta_rad)
-    B_perp = B * np.sin(theta_rad)
+    # round() removes ~1e-17 residue, e.g. cos(90 deg)
+    B_par  = round(B * np.cos(theta_rad), 12)
+    B_perp = round(B * np.sin(theta_rad), 12)
 
     vth_e = np.sqrt(beta_e / 2.0) * B
     vth_i = np.sqrt(beta_e * temp_ratio / 2.0) * v_alfven_over_c
@@ -130,7 +133,7 @@ def write_shock_input_deck(
     t_max_wci: float = 100.0,
     # ---- Numerical resolution ----
     dx: float = 0.1,
-    ppc: int = 16,
+    ppc: int = 4,
     n_dumps: int = 200,
     interpolation: str = "quadratic",
     # ---- Parallelization ----
@@ -138,7 +141,7 @@ def write_shock_input_deck(
     n_nodes_x2: int = 1,
     n_threads: int = 1,
     # ---- Algorithm ----
-    algorithm: str = "cpu",
+    algorithm: str = "standard",
     # ---- B orientation (2D only) ----
     b_in_plane: bool = True,
     # ---- Current smoothing ----
@@ -154,7 +157,7 @@ def write_shock_input_deck(
     ---------------------------
     beta_e          : Physical electron beta = 2 mu_0 n kT_e / B^2
     temp_ratio      : Ti / Te
-    mach_alfven     : M_A = v_upstream / v_A
+    mach_alfven     : M_A = ufl / v_A  (wall-frame / injection Mach number)
     v_alfven_over_c : v_A / c  (magnetization; choose so all velocities << c)
     theta_deg       : Angle between shock normal (x1) and B, in degrees
     mass_ratio      : m_i / m_e  (reduced mass ratio; physical value is 1836)
@@ -181,7 +184,7 @@ def write_shock_input_deck(
 
     Other options
     -------------
-    algorithm         : "cpu" or "cuda"
+    algorithm         : OSIRIS algorithm: "standard" (CPU) or "cuda" (GPU build)
     b_in_plane        : (2D only) if True, B_perp is in x2; if False, B_perp is in x3
     smooth_type       : Current smoothing type ("none", "binomial", "compensated")
     enable_restart    : Write periodic restart dumps
@@ -229,13 +232,15 @@ def write_shock_input_deck(
     # Cathode pre-fill: start injection early enough to fill the box before t=0
     t_start = -x1_max / p["ufl"]
 
-    # ---- Memory: max particles per species ----
+    # ---- Memory: initial particle buffer per species, PER MPI RANK ----
     # Downstream compression ~4 for a strong shock; cathode adds continuously.
+    # OSIRIS grows buffers on demand, so this only needs to be a sensible start.
     compression_safety = 6
     if ndim == 1:
         num_par_max = nx1 * ppc * compression_safety
     else:
         num_par_max = nx1 * nx2 * ppc * ppc * compression_safety
+    num_par_max = num_par_max // (n_nodes_x1 * n_nodes_x2) + 1
 
     # ---- E and B field from frozen-in condition E = -v x B ----
     # Upstream plasma flows at v = (-ufl, 0, 0).
@@ -448,7 +453,6 @@ diag_species
 
   phasespaces = {phasespaces},
 
-  ndump_fac_raw = 0,
   raw_fraction  = 1.0,
 }}
 """
@@ -481,7 +485,6 @@ def _build_deck(
         nx_p_line    = f"  nx_p = {nx1},"
         xmin_line    = f"  xmin = 0.0d0,"
         xmax_line    = f"  xmax = {_f(x1_max)},"
-        space_move   = f"  if_move = .false.,"
         emf_type     = f"  type(1:2,1) = \"reflecting\", \"open\","
     else:
         node_number  = f"  node_number(1:2) = {n_nodes_x1}, {n_nodes_x2},"
@@ -489,7 +492,6 @@ def _build_deck(
         nx_p_line    = f"  nx_p(1:2) = {nx1}, {nx2},"
         xmin_line    = f"  xmin(1:2) = 0.0d0, 0.0d0,"
         xmax_line    = f"  xmax(1:2) = {_f(x1_max)}, {_f(x2_max)},"
-        space_move   = ""
         emf_type     = f"  type(1:2,1) = \"reflecting\", \"open\","
 
     restart_block = ""
@@ -586,7 +588,7 @@ time_step
 space
 {{
 {xmin_line}
-{xmax_line}{(' ' + space_move) if space_move else ''}
+{xmax_line}
 }}
 
 !----------time limits----------
